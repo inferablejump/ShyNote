@@ -142,29 +142,29 @@ class WorkingCopyTests(unittest.TestCase):
             with self.subTest(backend=backend), self.notebook(backend) as (root, notebook, copy):
                 ids = {}
                 for name in ("a.md", "b.md", "c.md", "missing.md"):
-                    (root / name).write_text("base")
+                    (root / name).write_text("base\n")
                     ids[name] = self.one(copy, "push", name)["id"]
                 (root / "scratch.md").write_text("untracked")
                 unseen = notebook.store.create("Unseen remote", "unseen", path="note.md")
                 (root / "missing.md").unlink()
                 (root / "b.md").write_text("local conflict")
-                self.update_remote(notebook, ids["b.md"], "remote conflict")
-                (root / "a.md").write_text("safe update")
+                self.update_remote(notebook, ids["b.md"], "remote conflict\n")
+                (root / "a.md").write_text("safe update\n")
                 (root / "c.md").write_text("later update")
                 results = copy.transfer("push", all_files=True, unconditional=True)["results"]
                 self.assertEqual([r["file"] for r in results], ["a.md", "b.md"])
                 self.assertEqual([r["status"] for r in results], ["pushed", "conflict"])
-                self.assertEqual(notebook.store.read(ids["a.md"]).body, "safe update")
-                self.assertEqual(notebook.store.read(ids["c.md"]).body, "base")
+                self.assertEqual(notebook.store.read(ids["a.md"]).body, "safe update\n")
+                self.assertEqual(notebook.store.read(ids["c.md"]).body, "base\n")
                 self.assertEqual(self.one(copy, "push", "a.md")["status"], "unchanged")
                 self.assertFalse(notebook.store.read(ids["missing.md"]).archived)
-                self.update_remote(notebook, ids["a.md"], "pull update")
+                self.update_remote(notebook, ids["a.md"], "pull update\n")
                 results = copy.transfer("pull", all_files=True)["results"]
                 self.assertEqual([r["status"] for r in results], ["pulled", "conflict"])
-                self.assertEqual((root / "a.md").read_text(), "pull update")
+                self.assertEqual((root / "a.md").read_text(), "pull update\n")
                 self.assertEqual((root / "c.md").read_text(), "later update")
                 self.assertEqual(self.one(copy, "pull", "a.md")["status"], "unchanged")
-                (root / "b.md").write_text("remote conflict")
+                (root / "b.md").write_text("remote conflict\n")
                 results = copy.transfer("pull", all_files=True)["results"]
                 self.assertEqual([r["status"] for r in results], ["unchanged", "unchanged", "local_changes", "skipped_missing"])
                 self.assertEqual((root / "scratch.md").read_text(), "untracked")
@@ -209,7 +209,7 @@ class WorkingCopyTests(unittest.TestCase):
                 (root / "missing.md").write_text("retained remotely")
                 missing_id = self.one(copy, "push", "missing.md")["id"]
                 (root / "missing.md").unlink()
-                (root / "existing.txt").write_text("changed")
+                (root / "existing.txt").write_text("changed\n")
                 (root / "new.md").write_text("new")
                 state = copy.state_path.read_bytes()
                 preview = copy.transfer("push", all_files=True, dry_run=True, unconditional=True)["results"]
@@ -219,7 +219,7 @@ class WorkingCopyTests(unittest.TestCase):
                 results = copy.transfer("push", all_files=True, unconditional=True)["results"]
                 self.assertEqual([r["file"] for r in results], ["existing.txt", "missing.md", "new.md"])
                 self.assertEqual([r["status"] for r in results], ["pushed", "skipped_missing", "created"])
-                self.assertEqual(notebook.store.read(note_id).body, "changed")
+                self.assertEqual(notebook.store.read(note_id).body, "changed\n")
                 self.assertFalse(notebook.store.read(missing_id).archived)
                 (root / "untracked.md").write_text("local draft")
                 pulled = copy.transfer("pull", all_files=True)["results"]
@@ -258,17 +258,27 @@ class WorkingCopyTests(unittest.TestCase):
                 self.assertEqual([note.title for note in notebook.store.list_notes()], ["a"])
                 self.assertEqual(set(json.loads(copy.state_path.read_text())["files"]), {"a.md"})
 
-    def test_notion_updates_require_explicit_unconditional_flag(self):
+    def test_plain_notion_push_checks_remote_content_and_unconditional_remains_accepted(self):
         with self.notebook("notion") as (root, notebook, copy):
             path = root / "note.md"
-            path.write_text("base")
+            path.write_text("base\n")
             note_id = self.one(copy, "push")["id"]
-            path.write_text("edit")
-            for dry_run in (True, False):
-                result = self.one(copy, "push", dry_run=dry_run)
-                self.assertEqual(result["status"], "error")
-                self.assertIn("--unconditional", result["error"])
-                self.assertEqual(notebook.store.read(note_id).body, "base")
+            path.write_text("edit\n")
+            self.assertEqual(self.one(copy, "push", dry_run=True)["status"], "would_push")
+            self.assertEqual(notebook.store.read(note_id).body, "base\n")
+            self.assertEqual(self.one(copy, "push")["status"], "pushed")
+            self.assertEqual(notebook.store.read(note_id).body, "edit\n")
+            # A remote edit since the last transfer still stops a plain push.
+            self.update_remote(notebook, note_id, "remote edit\n")
+            path.write_text("local edit\n")
+            for unconditional in (False, True):
+                result = self.one(copy, "push", unconditional=unconditional)
+                self.assertEqual(result["status"], "conflict")
+                self.assertEqual(notebook.store.read(note_id).body, "remote edit\n")
+            path.write_text("edit\n")
+            self.assertEqual(self.one(copy, "push")["status"], "remote_changes")
+            self.assertEqual(self.one(copy, "pull")["status"], "pulled")
+            path.write_text("after pull\n")
             self.assertEqual(self.one(copy, "push", unconditional=True)["status"], "pushed")
 
     def test_s3_race_after_preview_is_rechecked_on_real_push(self):
@@ -342,12 +352,12 @@ class WorkingCopyTests(unittest.TestCase):
             path.write_text(local)
             self.assertEqual(self.one(copy, "push", unconditional=True)["status"], "pushed")
             self.assertEqual(path.read_text(), local)
-            self.assertEqual(notebook.store.read(note_id).body, "# Heading\nUpdated body.")
+            self.assertEqual(notebook.store.read(note_id).body, "# Heading\nUpdated body.\n")
             self.assertEqual(self.one(copy, "push", unconditional=True)["status"], "unchanged")
             self.assertEqual(self.one(copy, "pull")["status"], "unchanged")
             self.update_remote(notebook, note_id, "# Heading\nRemote body.")
             self.assertEqual(self.one(copy, "pull")["status"], "pulled")
-            self.assertEqual(path.read_text(), "# Heading\nRemote body.")
+            self.assertEqual(path.read_text(), "# Heading\nRemote body.\n")
 
     def test_incomplete_notion_write_acknowledgment_does_not_advance_tracking(self):
         with self.notebook("notion") as (root, notebook, copy):

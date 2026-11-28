@@ -39,8 +39,12 @@ def main(argv=None) -> int:
     add_arguments(commands.add_parser("init", help="Configure a notebook, prompting for missing settings in a terminal"))
     commands.add_parser("info", help="Inspect configuration and capabilities without network access")
     commands.add_parser("list", help="List active note titles and saved relative paths")
-    read = commands.add_parser("read")
-    read.add_argument("id")
+    note_help = "Note ID, or a note path relative to the notes directory"
+    read = commands.add_parser("read", help="Read one note as JSON, or only its Markdown body with --body")
+    read.add_argument("note", metavar="NOTE", help=note_help)
+    read.add_argument("--body", action="store_true", help="Print only the Markdown body, without JSON")
+    diff = commands.add_parser("diff", help="Show unified diffs from remote notes to local files")
+    diff.add_argument("files", nargs="+", type=Path, metavar="FILE", help="File paths relative to the configured notes directory")
     for name in ("push", "pull"):
         scope = "local Markdown and tracked files" if name == "push" else "locally tracked files"
         transfer = commands.add_parser(name, help=f"{name.capitalize()} selected files or all {scope}")
@@ -56,12 +60,13 @@ def main(argv=None) -> int:
                               help="Disable the progress bar; errors and retry notices remain visible")
         if name == "push":
             transfer.add_argument("--title", help="Title for a new note (default: file stem)")
-            transfer.add_argument("--unconditional", action="store_true", help="Allow Notion writes without atomic conflict protection")
+            transfer.add_argument("--unconditional", action="store_true",
+                                  help="Accepted for compatibility; no longer required by any backend")
         else:
             transfer.add_argument("--id", dest="note_id", help="Remote note ID; omit FILE to restore its saved relative path")
             transfer.add_argument("--mirror", action="store_true", help="Rebuild notes and tracking from upstream; overwrites edits and removes local-only files")
     archive = commands.add_parser("archive")
-    archive.add_argument("id")
+    archive.add_argument("note", metavar="NOTE", help=note_help)
     guard = archive.add_mutually_exclusive_group(required=True)
     guard.add_argument("--revision")
     guard.add_argument("--unconditional", action="store_true")
@@ -92,10 +97,19 @@ def main(argv=None) -> int:
         elif args.command == "list":
             result = [asdict(note) for note in store.list_notes()]
         elif args.command == "read":
-            result = asdict(store.read(args.id))
+            note = store.read(WorkingCopy(notebook).resolve(args.note))
+            if args.body:
+                sys.stdout.write(note.body)
+                return 0
+            result = asdict(note)
+        elif args.command == "diff":
+            sys.stdout.write(WorkingCopy(notebook).diff(args.files))
+            return 0
         elif args.command == "archive":
-            store.archive(args.id, revision=args.revision, unconditional=args.unconditional)
-            result = {"id": args.id, "operation": args.command, "ok": True}
+            # Unsupported backends fail before path resolution, without provider calls.
+            note_id = WorkingCopy(notebook).resolve(args.note) if store.capabilities.archive else args.note
+            store.archive(note_id, revision=args.revision, unconditional=args.unconditional)
+            result = {"id": note_id, "operation": args.command, "ok": True}
         elif args.command in {"push", "pull"}:
             mirror = getattr(args, "mirror", False)
             description = "Fetching" if mirror else "Pushing" if args.command == "push" else "Pulling"

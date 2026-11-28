@@ -43,13 +43,13 @@ shynote list
 
 Check the status counts and any reported failures before proceeding. Use
 `--verbose` when you need each file's result and ID. A batch stops at its first failure; earlier
-successes remain saved. For updates to already mapped Notion notes, add
-`--unconditional` to push and its preview. New notes do not require it.
+successes remain saved.
 
 Only `.md` files are discovered automatically, case-insensitively; symbolic links
 and Git/ShyNote metadata are excluded. Review any other files in the directory
 separately before removing their Git tracking.
-Verify important uploads with `shynote read NOTE_ID`.
+Verify important uploads with `shynote diff FILE`, which shows any difference
+between the remote note and the local file.
 
 ## Stop tracking the directory in Git
 

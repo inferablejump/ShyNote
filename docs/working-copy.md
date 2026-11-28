@@ -23,9 +23,10 @@ shynote push finding.md
 shynote pull existing.md --diff
 ```
 
-For Notion updates, add `--unconditional` to push, including update previews.
-It permits a write without an atomic revision guard; content conflicts still
-stop the transfer. A first push creates a note without that flag.
+Push compares the remote note with the version from your last push or pull and
+stops if it changed; see [Conflicts](#conflicts). To compare yourself,
+`shynote diff FILE` prints a plain unified diff from the remote note to the local
+file, and `shynote read FILE --body` prints the remote Markdown.
 
 Every remote note stores its path relative to `notes_dir`, separately from its
 title. For example, `design/auth.md` and `research/auth.md` remain distinct even
@@ -33,7 +34,9 @@ if both titles are `auth`. `list`, `search-title`, and `read` include that path.
 
 `pull --id NOTE_ID` restores the saved path, including its parent directories,
 in a fresh checkout. You can also give `pull FILE --id NOTE_ID`, but FILE must
-match the saved path. An initial pull accepts an absent file or an untracked file
+match the saved path. `pull FILE` alone does the same for an untracked FILE by
+finding the active remote note with that saved path; no match or several matches
+is an error. An initial pull accepts an absent file or an untracked file
 whose content already matches the note. It refuses to overwrite a different draft.
 Each remote note can be tracked by one local file per checkout. Subsequent pulls
 use the saved ID. Moving a tracked file is not a remote rename operation.
@@ -151,13 +154,13 @@ ShyNote compares local and remote content with the last synchronized versions:
 | Both now identical | Record them as synchronized | Record them as synchronized |
 
 S3 checks the revision again atomically when writing. Notion cannot provide that
-guarantee, so another writer can change the page between the check and an
-unconditional write. See [Storage internals](storage.md#write-consistency) for
+guarantee, so another writer can change the page between the check and the
+write. See [Storage internals](storage.md#write-consistency) for
 provider guarantees and Markdown normalization.
 
 To resolve a conflict:
 
-1. Save a copy of your local draft and inspect the remote body with `shynote read NOTE_ID`.
+1. Save a copy of your local draft and inspect the remote body with `shynote diff FILE` or `shynote read FILE --body`.
 2. Make the tracked file match the reviewed remote body, then pull to establish that baseline.
 3. Apply your intended edits, preview the push, and push again.
 
@@ -202,6 +205,10 @@ are proposals, not guarantees. Some failures occur before a diff is available.
 hashes beside `.shynote`. It is private to this checkout and bound to the storage
 location and notes directory. Missing notes-directory identity or a mismatch is
 an error in ordinary transfers; configuration changes do not migrate state.
+Notion entries also record the remote Markdown format. Entries written before
+that format are re-based on their next transfer, without a migration step: an
+unchanged remote note is recognized, and pull refreshes a local file that was
+still the old rendering.
 `pull --mirror` reconstructs this disposable state from the configured upstream.
 
 ShyNote locks mutating transfers with `.shynote-local/lock`. If a process crashes,

@@ -66,9 +66,19 @@ moving a page to trash does not meet the retention contract.
 ## Transfers expose conflicts and partial progress
 
 Compare each side with the last synchronized content and report divergence.
-S3 protects writes with revision conditions; Notion updates require explicit
-acceptance of its weaker write guarantee. Neither path silently resolves a
-content conflict.
+S3 protects writes with revision conditions. Notion has no conditional writes:
+push relies on that comparison just before writing, which catches remote edits
+made since the last transfer but not one that lands between the check and the
+write. Notion updates no longer require an opt-in flag, since the flag added no
+protection. Neither path silently resolves a content conflict.
+
+## Notion bodies round-trip as conventional Markdown
+
+Notion stores blocks and serializes them on every read. ShyNote reads and writes
+Notion-flavored Markdown (v2), which preserves block structure, and converts its
+inline tags and escapes back to conventional Markdown. Push followed by pull then
+reproduces a note written in that conventional style. Other styles come back in
+the equivalent conventional form; the conversion is not a byte-exact copy.
 
 Diffs and dry runs make changes reviewable before writing. The actual transfer
 checks again. Multi-file transfers execute in order and stop at the first error

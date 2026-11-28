@@ -67,17 +67,17 @@ class RemotePathTests(unittest.TestCase):
                 self.assertEqual(set(state["files"]), set(paths))
                 self.assertEqual({n["path"] for n in self.cli(fresh, "search-title", "auth")}, set(paths))
                 file = target.root / created[0]["file"]
-                file.write_text("updated body")
+                file.write_text("updated body\n")
                 result = self.cli(fresh, "push", created[0]["file"], "--unconditional")["results"][0]
                 self.assertEqual(result["status"], "pushed")
                 note = original.store.read(created[0]["id"])
                 self.assertEqual(note.path, created[0]["file"])
-                self.assertEqual(note.body, "updated body")
+                self.assertEqual(note.body, "updated body\n")
 
     def test_saved_path_does_not_overwrite_local_drafts_or_allow_aliases(self):
         for backend in ("s3", "notion"):
             with self.subTest(backend=backend), self.checkouts(backend) as (original, fresh):
-                note = original.store.create("Title", "remote", path="nested/note.md")
+                note = original.store.create("Title", "remote\n", path="nested/note.md")
                 target = WorkingCopy(fresh)
                 path = target.root / note.path
                 path.parent.mkdir(parents=True)
@@ -89,7 +89,7 @@ class RemotePathTests(unittest.TestCase):
                 result = self.cli(fresh, "pull", "alias.md", "--id", note.id, expected=1)["results"][0]
                 self.assertIn("Remote note path", result["error"])
                 self.assertFalse((target.root / "alias.md").exists())
-                path.write_text("remote")
+                path.write_text("remote\n")
                 self.assertEqual(self.cli(fresh, "pull", "--id", note.id)["results"][0]["status"], "pulled")
 
     def test_restoration_refuses_symlinks(self):

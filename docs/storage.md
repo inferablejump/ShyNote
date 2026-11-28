@@ -137,21 +137,55 @@ revision and then send `If-Match`, protecting the interval between read and writ
 For an unconditional operation, the caller need not supply a revision, but the
 S3 adapter still uses `If-Match` with the revision it just read.
 
-Notion rejects conditional updates. For reads, it compares timestamps before and
-after fetching Markdown and retries if they changed. This detects observed
-changes but does not provide a transactional snapshot. Truncated or incomplete
-Markdown is an error.
+Notion has no conditional updates. Before every push, `WorkingCopy` reads the
+note and compares its body with the hash recorded at the last push or pull; a
+changed body stops the push on both backends. On Notion the update follows without
+a provider-side guard, so a write that lands between that read and the update is
+overwritten. For reads, the adapter compares timestamps before and after fetching
+Markdown and retries if they changed. This detects observed changes but does not
+provide a transactional snapshot. Truncated or incomplete Markdown is an error.
 
 `WorkingCopy` records separate hashes for local and remote content, allowing
 Notion to normalize Markdown while preserving local formatting. On update,
 `Store.update()` returns the acknowledged Markdown: the submitted body on S3 or
-the normalized body from Notion's mutation response. Push compares readback with
+the converted body from Notion's mutation response. Push compares readback with
 that acknowledgment. Different readback produces a conflict without advancing
 tracking; an incomplete acknowledgment produces an error.
 
 These errors can occur after a successful remote write. Ambiguous outcomes need
 inspection before retrying; the Notion adapter does not automatically retry
 creates.
+
+## Notion Markdown
+
+The adapter reads and writes Notion-flavored Markdown (`markdown_version=v2`).
+The older default format (v1) drops blank lines between blocks, returns pipe
+tables as HTML `<table>` blocks, indents nested lists with tabs, escapes `>`,
+and on write stores a list item's continuation line as a separate child block.
+v2 preserves block structure but writes inline formatting as tags (`<b>`, `<i>`,
+`<s>`, `<code>`), splits it at every rich-text run boundary, escapes most
+punctuation, and abbreviates code languages. `shynote/stores/notion_markdown.py`
+converts that output back to conventional Markdown:
+
+- tags become `**`, `*`, `~~`, and backticks, with adjacent runs and split links merged;
+- escapes are kept only where Markdown needs them;
+- `<br />` becomes a line break indented to its list item, and `<p>` wrappers in list items become blank lines;
+- `py`, `ts`, `rs`, and `c++` fences become `python`, `typescript`, `rust`, and `cpp`;
+- a final newline is restored.
+
+On push, an unlabeled code fence is sent as `text`, because Notion otherwise stores
+it as JavaScript; it reads back unlabeled. Tags the converter does not recognize,
+such as colors and mentions, pass through unchanged.
+
+A note written in conventional style reads back unchanged. Other styles come back
+in an equivalent conventional form: `_italic_` as `*italic*`, `*` bullets as `-`,
+`__bold__` as `**bold**`, hard line breaks as soft ones, and repeated blank lines
+as one. An explicit `text` fence reads back unlabeled. Code languages Notion
+stores under another name, such as `sh` as `bash` and `js` as `javascript`, keep
+Notion's name. Notes created
+before the v2 switch keep whatever structure v1 stored. Tests compare the
+conversion with responses recorded from the Notion API in
+`tests/fixtures/markdown/`.
 
 ## Local persistence
 

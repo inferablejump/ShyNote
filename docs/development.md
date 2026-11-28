@@ -19,7 +19,8 @@ No cloud credentials or live service calls are needed.
 Coverage includes setup and cancellation, strict configuration, provider
 capabilities, pagination, notebook isolation, working-copy transfers, diffs,
 conflicts, Markdown normalization, and recovery of remote paths in a fresh
-checkout, plus Notion directory creation, reuse, traversal, and hierarchy mismatch
+checkout, Notion Markdown conversion against API responses recorded in
+`tests/fixtures/markdown/`, re-basing of tracking written before the v2 format, plus Notion directory creation, reuse, traversal, and hierarchy mismatch
 errors. Missing and unsafe metadata must fail. Live provider behavior is checked
 separately.
 Rate-limit tests mock HTTP 429 responses and time: they verify retry timing and
@@ -80,14 +81,15 @@ remote notes remain stored; their IDs are printed.
 
 ## Recorded verification
 
-These records describe runs on 2026-09-29, not a guarantee that every current
-code path has been exercised live.
+These records describe runs on 2026-09-29 and 2026-11-28, not a guarantee that
+every current code path has been exercised live.
 
 | Run | Result and scope |
 | --- | --- |
 | S3 | 13 checks passed for direct operations, isolation, search, write guards, and archive; resources cleaned up |
 | Notion | 25 checks passed, including working copies, Markdown normalization, previews, and conflicts |
 | Notion init | Two GET requests, no remote writes; temporary local setup removed |
+| Notion, 2026-11-28 | `live_notion.py` passed 31 checks, including exact Markdown round trips, plain pushes, read by path, and `diff`; a separate run checked a fixture round trip through a fresh checkout and re-basing of old-format tracking. Synthetic notes were retained under a scratch parent page |
 
 Raw reports are local artifacts, excluded from Git because they contain account
 and remote resource identifiers. Use the live scripts' `--report` option to save

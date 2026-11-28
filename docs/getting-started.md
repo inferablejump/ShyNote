@@ -137,9 +137,8 @@ shynote push finding.md --dry-run
 shynote push finding.md
 ```
 
-For updates on Notion, add `--unconditional` to both commands. This accepts
-Notion's lack of atomic write protection; detected content conflicts still stop
-the transfer.
+If the note changed remotely since your last push or pull, push stops and reports
+it instead of overwriting. `shynote diff finding.md` shows the differences.
 
 ## Use the notebook in another checkout
 

@@ -78,10 +78,10 @@ class NotionHierarchyTests(unittest.TestCase):
         folder = self.parent(note.id)
         original = self.transport.bodies[folder]
         self.transport.calls.clear()
-        self.store.update(note.id, "updated", unconditional=True)
+        self.store.update(note.id, "updated\n", unconditional=True)
         self.assertEqual(self.transport.bodies[folder], original)
         self.assertEqual(self.parent(note.id), folder)
-        self.assertEqual(self.store.read(note.id).body, "updated")
+        self.assertEqual(self.store.read(note.id).body, "updated\n")
         for operation in (lambda: self.store.read(folder),
                           lambda: self.store.update(folder, "overwrite", unconditional=True)):
             self.transport.calls.clear()

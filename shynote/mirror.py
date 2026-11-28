@@ -8,7 +8,7 @@ import tempfile
 
 from .config import validate_notes_dir
 from .model import Conflict, ShyNoteError, validate_path
-from .working_copy import _atomic_write, _diff, _hash, _METADATA_PATHS
+from .working_copy import _atomic_write, _diff, _METADATA_PATHS
 
 
 def _local_snapshot(root):
@@ -143,8 +143,7 @@ def mirror_upstream(copy, *, dry_run=False, show_diff=False, progress=None):
             if note.id != note_id or note.path != name or note.archived:
                 raise Conflict(f"Upstream note {note_id} changed identity, path, or archive state during mirror; retry.")
             notes[name] = note
-            state["files"][name] = {"id": note.id, "revision": note.revision,
-                                    "local_hash": _hash(note.body), "remote_hash": _hash(note.body)}
+            state["files"][name] = copy._entry(note.body, note)
             if progress:
                 progress(len(notes), len(inventory), name)
         if _inventory(store) != inventory:

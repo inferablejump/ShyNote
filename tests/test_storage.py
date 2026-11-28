@@ -51,9 +51,9 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaises(ShyNoteError):
                     store.update(first.id, "must not write")
                 kwargs = {"revision": first.revision} if store.capabilities.conditional_writes else {"unconditional": True}
-                store.update(first.id, "Updated", **kwargs)
+                store.update(first.id, "Updated\n", **kwargs)
                 updated = store.read(first.id)
-                self.assertEqual(updated.body, "Updated")
+                self.assertEqual(updated.body, "Updated\n")
                 self.assertEqual(updated.title, first.title)
                 self.assertNotEqual(updated.revision, first.revision)
                 kwargs = {"revision": updated.revision} if store.capabilities.conditional_writes else {"unconditional": True}
@@ -81,7 +81,7 @@ class ContractTests(unittest.TestCase):
         s3, notion = FakeS3(), FakeNotion()
         a = open_notebook(FIXTURES / "s3-repo", s3_client=s3, notion_transport=notion)
         b = open_notebook(FIXTURES / "notion-repo", s3_client=s3, notion_transport=notion)
-        note_a = a.store.create("S3 only", "a", path="note.md")
+        note_a = a.store.create("S3 only", "a\n", path="note.md")
         note_b = b.store.create("Notion only", "b", path="note.md")
         self.assertEqual([n.title for n in a.store.list_notes()], ["S3 only"])
         self.assertEqual([n.title for n in b.store.list_notes()], ["Notion only"])
@@ -109,7 +109,7 @@ class ProviderTests(unittest.TestCase):
         client = FakeS3()
         config = load_config(FIXTURES / "s3-repo")
         a, b = S3Store(config, client=client), S3Store(replace(config, notebook="other"), client=client)
-        note = a.create("Private", "a", path="note.md")
+        note = a.create("Private", "a\n", path="note.md")
         self.assertEqual(b.list_notes(), [])
         with self.assertRaises(NotFound):
             b.read(note.id)
@@ -159,11 +159,11 @@ class ProviderTests(unittest.TestCase):
         a = NotionStore(config, transport=transport)
         other = replace(config, storage=replace(config.storage, parent_page_id=str(uuid4())))
         b = NotionStore(other, transport=transport)
-        note = a.create("Private", "a", path="note.md")
+        note = a.create("Private", "a\n", path="note.md")
         with self.assertRaises(NotFound):
             b.update(note.id, "overwrite", unconditional=True)
         self.assertEqual(b.list_notes(), [])
-        self.assertEqual(a.read(note.id).body, "a")
+        self.assertEqual(a.read(note.id).body, "a\n")
 
     def test_notion_partial_markdown_is_not_returned(self):
         transport = FakeNotion()
