@@ -73,7 +73,10 @@ class FakeNotion:
         self.calls = []
         self.clock = 0
         self.truncated = False
-        self.normalize_markdown = lambda body: body
+        # Like Notion, storage does not keep a trailing newline.
+        self.normalize_markdown = lambda body: body.rstrip("\n")
+        # Optional rendering for GET .../markdown?markdown_version=v1 (the pre-v2 format).
+        self.render_v1 = None
 
     def revision(self):
         self.clock += 1
@@ -125,7 +128,11 @@ class FakeNotion:
         if method == "GET":
             if len(parts) == 3:
                 assert parts[2] == "markdown"
-                return {"markdown": self.bodies[note_id], "truncated": self.truncated, "unknown_block_ids": []}
+                version = parse_qs(route.query).get("markdown_version", ["v1"])[0]
+                body = self.bodies[note_id]
+                if version == "v1" and self.render_v1:
+                    body = self.render_v1(body)
+                return {"markdown": body, "truncated": self.truncated, "unknown_block_ids": []}
             return deepcopy(page)
         assert method == "PATCH"
         if len(parts) == 3:

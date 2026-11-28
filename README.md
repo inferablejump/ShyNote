@@ -52,16 +52,17 @@ shynote list
 ```
 
 Push and pull paths are relative to the configured notes directory. To preview
-local edits, use `shynote push finding.md --dry-run`. Updating an existing Notion
-note requires `--unconditional` because that backend cannot make atomic
-conditional writes.
+local edits, use `shynote push finding.md --dry-run`. `shynote diff finding.md`
+compares the remote note with the local file, and `shynote read finding.md --body`
+prints the remote Markdown. A push stops instead of overwriting a note that changed
+remotely since your last push or pull.
 
 See [Getting started](docs/getting-started.md) for credentials and noninteractive
 setup, or the [documentation index](docs/README.md) for the full reference.
 
 ## Current scope
 
-The CLI supports push, pull, title search, and conflict detection. `push --all`
+The CLI supports push, pull, diff, title search, and conflict detection. `push --all`
 includes new Markdown files in the notes directory; `pull --all` refreshes locally
 tracked files. Transfers stop at the first failure. S3 also supports
 archiving. Content search, automatic merging, and an MCP interface are not

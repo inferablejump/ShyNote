@@ -34,13 +34,13 @@ def main():
         report["checks"].append(name)
         print(f"PASS: {name}", flush=True)
 
-    def cli(repo, *arguments, expect=0):
+    def cli(repo, *arguments, expect=0, raw=False):
         # Space CLI invocations; a large notebook can still hit provider limits.
         time.sleep(1)
         result = subprocess.run(
             [sys.executable, "-m", "shynote", *arguments], cwd=repo,
             env={**os.environ, "PYTHONPATH": source}, capture_output=True, text=True, timeout=300)
-        output = json.loads(result.stdout) if result.stdout else result.stderr.strip()
+        output = result.stdout if raw else json.loads(result.stdout) if result.stdout else result.stderr.strip()
         if result.returncode != expect:
             raise RuntimeError(f"CLI {arguments[0]} exited {result.returncode}: {output}")
         return output
@@ -86,6 +86,10 @@ def main():
             check("Markdown title Unicode and code survive", fetched["title"] == title and
                   "café 日本語" in fetched["body"] and "print('hello')" in fetched["body"])
             report["creation_normalized_markdown"] = fetched["body"] != local.read_text(encoding="utf-8")
+            check("Markdown round-trips exactly", fetched["body"] == local.read_text(encoding="utf-8"))
+            check("read by path matches read by ID", cli(first, "read", note_path) == fetched)
+            check("read --body prints the Markdown", cli(first, "read", note_path, "--body", raw=True) == fetched["body"])
+            check("diff is empty after push", cli(first, "diff", note_path, raw=True) == "")
             report["created_markdown"] = fetched["body"]
             check("active list contains note", note_id in {item["id"] for item in cli(first, "list")})
             for attempt in range(15):
@@ -103,13 +107,11 @@ def main():
             submitted_body = local.read_text(encoding="utf-8").replace("Original finding", "Updated finding")
             local.write_text(submitted_body, encoding="utf-8")
             state = (first / ".shynote-local/state.json").read_bytes()
-            refused = cli(first, "push", note_path, expect=1)["results"][0]
-            check("push requires unconditional opt-in", refused["status"] == "error" and "--unconditional" in refused["error"])
-            preview = cli(first, "push", note_path, "--unconditional", "--dry-run", "--diff")["results"][0]
+            preview = cli(first, "push", note_path, "--dry-run", "--diff")["results"][0]
             check("push dry run shows diff", preview["status"] == "would_push" and "Updated finding" in preview["diff"])
             check("push dry run preserves remote and state", cli(first, "read", note_id)["body"] == fetched["body"]
                   and (first / ".shynote-local/state.json").read_bytes() == state)
-            pushed = cli(first, "push", note_path, "--unconditional", "--diff")["results"][0]
+            pushed = cli(first, "push", note_path, "--diff")["results"][0]
             updated_body = cli(first, "read", note_id)["body"]
             report["updated_markdown"] = updated_body
             check("push persists ordinary Markdown update", pushed["status"] == "pushed" and
@@ -117,7 +119,7 @@ def main():
                   and "```python\nprint('hello')\n```" in updated_body)
             report["update_normalized_markdown"] = updated_body != submitted_body
             check("normalized push preserves local formatting", local.read_text(encoding="utf-8") == submitted_body)
-            check("normalized push remains synchronized", cli(first, "push", note_path, "--unconditional")["results"][0]["status"] == "unchanged")
+            check("--unconditional remains accepted", cli(first, "push", note_path, "--unconditional")["results"][0]["status"] == "unchanged")
             second_file = second / note_path
             second_state = (second / ".shynote-local/state.json").read_bytes()
             preview = cli(second, "pull", "--all", "--dry-run", "--diff")["results"][0]
@@ -126,8 +128,7 @@ def main():
                   and (second / ".shynote-local/state.json").read_bytes() == second_state)
             second_file.write_text(fetched["body"].replace("Original finding", "Conflicting local finding"), encoding="utf-8")
             for operation in ("push", "pull"):
-                flags = ["--unconditional"] if operation == "push" else []
-                result = cli(second, operation, note_path, *flags, expect=1)["results"][0]
+                result = cli(second, operation, note_path, expect=1)["results"][0]
                 check(f"divergent {operation} rejected", result["status"] == "conflict")
             check("conflict preserves remote and local", cli(first, "read", note_id)["body"] == updated_body and
                   "Conflicting local finding" in second_file.read_text(encoding="utf-8"))
@@ -137,7 +138,7 @@ def main():
                   second_file.read_text(encoding="utf-8") == updated_body)
             (second / "scratch.md").write_text("A new note discovered by push all.")
             second_file.write_text(updated_body.replace("Updated finding", "Bulk updated finding"), encoding="utf-8")
-            bulk = cli(second, "push", "--all", "--unconditional", "--verbose")["results"]
+            bulk = cli(second, "push", "--all", "--verbose")["results"]
             for result in bulk:
                 if result["status"] == "created":
                     report["created_notes"].append({"id": result["id"], "title": result["title"]})
@@ -145,7 +146,7 @@ def main():
                   [item["file"] for item in bulk] == [note_path, "scratch.md"] and
                   [item["status"] for item in bulk] == ["pushed", "created"])
             second_file.unlink()
-            check("missing local file does not delete remote", cli(second, "push", "--all", "--unconditional")["results"][0]["status"] == "skipped_missing"
+            check("missing local file does not delete remote", cli(second, "push", "--all")["results"][0]["status"] == "skipped_missing"
                   and not cli(first, "read", note_id)["archived"])
             sibling_path = f"hierarchy-{run_id}/design/another.md"
             (second / sibling_path).write_text("A sibling note to verify directory reuse.")

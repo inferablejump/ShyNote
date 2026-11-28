@@ -8,8 +8,9 @@ from pathlib import Path
 import re
 import stat
 import tempfile
+from uuid import UUID
 
-from .model import Conflict, CreatedNoteError, ShyNoteError, UnsupportedCapability, validate_path, validate_title
+from .model import Conflict, CreatedNoteError, NotFound, ShyNoteError, validate_path, validate_title
 
 _METADATA_PATHS = {".git", ".shynote", ".shynote-local"}
 
@@ -53,6 +54,7 @@ class WorkingCopy:
         self.root = self.repo_root / notebook.config.notes_dir
         self.directory = self.repo_root / ".shynote-local"
         self.state_path = self.directory / "state.json"
+        self._listing = None
         config = notebook.config
         settings = config.storage
         self.identity = {"backend": config.backend, "notes_dir": config.notes_dir}
@@ -93,6 +95,8 @@ class WorkingCopy:
                     raise ValueError("invalid tracking entry")
                 if not all(re.fullmatch(r"[0-9a-f]{64}", entry[key]) for key in ("local_hash", "remote_hash")):
                     raise ValueError("invalid content hash")
+                if not isinstance(entry.get("format", ""), str):
+                    raise ValueError("invalid body format")
                 if entry["id"] in ids:
                     raise ValueError("a remote note is tracked by more than one file")
                 ids.add(entry["id"])
@@ -156,6 +160,7 @@ class WorkingCopy:
             raise ShyNoteError("Use --title for a first push, or --id for a first pull.")
         # Backends may scope request caches to one transfer; S3 needs no batch hook.
         batch = getattr(self.notebook.store, "transfer_batch", nullcontext)
+        self._listing = None
         with self._locked(dry_run), batch():
             state = self._load()
             if restore_path:
@@ -199,10 +204,72 @@ class WorkingCopy:
                     break
             return {"operation": operation, "dry_run": dry_run, "results": results}
 
+    def resolve(self, reference):
+        """Return the note ID for an ID, a tracked path, or a unique active remote path."""
+        try:
+            return str(UUID(reference))
+        except ValueError:
+            pass
+        try:
+            return self._resolve_path(Path(reference).as_posix())
+        except NotFound as exc:
+            raise NotFound(f"{reference!r} is not a note ID, and no tracked or active remote note has that path.") from exc
+
+    def _resolve_path(self, name):
+        validate_path(name)
+        entry = self._load()["files"].get(name)
+        return entry["id"] if entry else self._remote_id(name)
+
+    def _remote_id(self, name):
+        """Find an untracked path among active remote notes; one listing per command."""
+        if self._listing is None:
+            self._listing = self.notebook.store.list_notes()
+        matches = [note.id for note in self._listing if note.path == name]
+        if not matches:
+            raise NotFound(f"{name!r} is not tracked locally, and no active remote note has that path.")
+        if len(matches) > 1:
+            raise ShyNoteError(f"Several remote notes have path {name!r} ({', '.join(matches)}). Choose one by ID.")
+        return matches[0]
+
+    def diff(self, files):
+        """Return unified diffs from each remote note to its local file; empty when identical."""
+        self._listing = None
+        output = []
+        for file in files:
+            name = Path(file).as_posix()
+            path = self._path(name)
+            remote = self.notebook.store.read(self._resolve_path(name))
+            local = _read(path) if path.exists() else None
+            output.append(_diff(remote.body, local or "", f"remote/{name}",
+                                name if local is not None else "/dev/null"))
+        return "".join(output)
+
+    def _entry(self, local_body, remote):
+        entry = {"id": remote.id, "revision": remote.revision,
+                 "local_hash": _hash(local_body), "remote_hash": _hash(remote.body)}
+        body_format = getattr(self.notebook.store, "body_format", None)
+        if body_format:
+            entry["format"] = body_format
+        return entry
+
     def _record(self, state, name, local_body, remote):
-        state["files"][name] = {"id": remote.id, "revision": remote.revision,
-                                "local_hash": _hash(local_body), "remote_hash": _hash(remote.body)}
+        state["files"][name] = self._entry(local_body, remote)
         _atomic_write(self.state_path, json.dumps(state, indent=2) + "\n")
+
+    def _upgrade(self, entry, remote):
+        """Re-base tracking recorded in an older remote body format; no migration step.
+
+        Returns the entry to compare against and whether pull should refresh a local
+        file that was a verbatim copy of the old rendering.
+        """
+        store = self.notebook.store
+        body_format = getattr(store, "body_format", None)
+        if body_format is None or entry.get("format") == body_format:
+            return entry, False
+        if _hash(store.legacy_body(remote.id)) != entry["remote_hash"]:
+            return entry, False  # The remote changed after it was tracked.
+        upgraded = {**entry, "remote_hash": _hash(remote.body), "format": body_format}
+        return upgraded, entry["local_hash"] == entry["remote_hash"]
 
     def _unchanged_locally(self, path, original):
         self._path(path.relative_to(self.root).as_posix())
@@ -232,7 +299,8 @@ class WorkingCopy:
                 self._record(state, name, local, remote)
             return
         if entry is None and not note_id:
-            raise ShyNoteError(f"File is not tracked: {path}. Use pull FILE --id NOTE_ID to fetch a remote note.")
+            # An explicitly named untracked file can be pulled by its remote path.
+            note_id = self._remote_id(name)
         if entry and title is not None:
             raise ShyNoteError("--title is only supported on the first push of a file.")
         if entry and note_id and note_id != entry["id"]:
@@ -262,8 +330,11 @@ class WorkingCopy:
             return
         if local is None:
             raise ShyNoteError(f"Tracked file is missing: {path}. Local deletion never deletes the remote note.")
+        entry, refresh = self._upgrade(entry, remote)
         local_changed = _hash(local) != entry["local_hash"]
         remote_changed = _hash(remote.body) != entry["remote_hash"]
+        if refresh and operation == "pull" and not local_changed:
+            remote_changed = True
         if local == remote.body or (not local_changed and not remote_changed):
             result["status"] = "unchanged"
             if show_diff:
@@ -282,8 +353,6 @@ class WorkingCopy:
         if operation == "push":
             if remote.archived:
                 raise Conflict("The remote note is archived; it cannot be updated.")
-            if not store.capabilities.conditional_writes and not unconditional:
-                raise UnsupportedCapability("This backend requires push --unconditional; concurrent remote edits cannot be protected atomically.")
             result["status"] = "would_push" if dry_run else "pushed"
             if not dry_run:
                 self._unchanged_locally(path, local)

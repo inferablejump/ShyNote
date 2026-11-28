@@ -49,7 +49,7 @@ storage settings, added ignore rules, warnings, `read_access: "verified"`, and
 | `push --all` | Push local Markdown files, including new files, plus existing tracked files |
 | `pull --id NOTE_ID` | Restore a note at its saved relative path and begin tracking it |
 | `pull FILE --id NOTE_ID` | Same, requiring FILE to match the saved remote path |
-| `pull FILE [FILE ...]` | Refresh selected tracked files |
+| `pull FILE [FILE ...]` | Refresh selected tracked files; an untracked FILE is fetched from the active remote note with that saved path |
 | `pull --all` | Refresh locally present tracked files |
 | `pull --mirror` | Replace all local notes from upstream and rebuild tracking |
 
@@ -72,12 +72,13 @@ both go through push; there is no separate `create` command.
 | `--progress` / `--no-progress` | Push, pull | Force or disable the stderr progress bar; automatic when stderr is a terminal |
 | `--title TITLE` | First push of one file | Set the title; default is the file stem |
 | `--id NOTE_ID` | Pull of one note | Select the remote note; FILE can be omitted |
-| `--unconditional` | Push | Allow Notion updates without an atomic revision guard |
+| `--unconditional` | Push | Accepted for compatibility; no backend requires it |
 
 File arguments cannot be combined with `--all`. `--title` and `--id` apply only
 to a single file and cannot rename or retarget an already tracked note.
-`--unconditional` does not bypass detected content conflicts. S3 pushes always
-use revision guards, including when this flag is supplied.
+Push compares the remote note with the version from the last push or pull on
+both backends and stops on a remote change. `--unconditional` does not bypass
+that check. S3 pushes also use revision guards.
 
 `pull --mirror` overwrites local edits and removes all local-only files within
 `notes_dir`, including unpublished notes. It works without existing tracking and
@@ -135,9 +136,17 @@ two flags are mutually exclusive and independent of `--verbose`.
 | --- | --- |
 | `info` | Local configuration and backend capabilities; no credentials required |
 | `list` | Active note summaries |
-| `read NOTE_ID` | Title, Markdown body, revision, and archive state |
+| `read NOTE` | Title, Markdown body, revision, and archive state |
+| `read NOTE --body` | Only the Markdown body, as plain text without JSON |
+| `diff FILE [FILE ...]` | Plain unified diffs from each remote note to its local file |
 | `search-title QUERY` | Matching active note summaries |
 | `search-content QUERY` | Unsupported on both backends; exits with code 1 |
+
+`NOTE` is a note ID or a path relative to `notes_dir`. A path is looked up in local
+tracking first, then among active remote notes; no match or several matches is an
+error. `diff` resolves FILE the same way, labels the sides `remote/FILE` and
+`FILE`, prints nothing when they match, and exits 0 either way. A missing local
+file is shown as `/dev/null`.
 
 Summaries contain `id`, `title`, `path`, and `archived`. The required `path` is
 relative to `notes_dir`; missing or invalid remote path metadata is an error.
@@ -152,8 +161,10 @@ rejected; use `list` to browse. A supported search with no matches returns `[]`.
 ## Archive
 
 ```sh
-shynote archive NOTE_ID --revision 'REVISION_FROM_READ'
+shynote archive NOTE --revision 'REVISION_FROM_READ'
 ```
+
+`NOTE` is an ID or a path, as for `read`.
 
 S3 archive retains the content, readable by ID, and hides the note from active
 listings and search. Pass the exact revision from `read`, including any quotes

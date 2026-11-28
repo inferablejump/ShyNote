@@ -239,17 +239,17 @@ class InitTests(unittest.TestCase):
                 code, _, error = self.run_cli(["init", "--repo", str(root), *self.flags(backend)])
                 self.assertEqual(code, 0, error)
                 (root / "hello.md").write_text("outside notes")
-                (root / ".agent/notes/hello.md").write_text("inside notes")
+                (root / ".agent/notes/hello.md").write_text("inside notes\n")
                 notebook = open_notebook(root / ".agent/notes", s3_client=self.s3, notion_transport=self.notion)
                 copy = WorkingCopy(notebook)
                 result = copy.transfer("push", ["hello.md"])["results"][0]
                 self.assertEqual(result["status"], "created")
-                self.assertEqual(notebook.store.read(result["id"]).body, "inside notes")
+                self.assertEqual(notebook.store.read(result["id"]).body, "inside notes\n")
                 self.assertEqual(set(json.loads((root / ".shynote-local/state.json").read_text())["files"]), {"hello.md"})
-                new = notebook.store.create("Another", "fetched body", path="sub/fetched.md")
+                new = notebook.store.create("Another", "fetched body\n", path="sub/fetched.md")
                 pulled = copy.transfer("pull", "sub/fetched.md", note_id=new.id)["results"][0]
                 self.assertEqual(pulled["status"], "pulled")
-                self.assertEqual((root / ".agent/notes/sub/fetched.md").read_text(), "fetched body")
+                self.assertEqual((root / ".agent/notes/sub/fetched.md").read_text(), "fetched body\n")
                 notebook.config = replace(notebook.config, notes_dir="other")
                 with self.assertRaisesRegex(ShyNoteError, "different notebook or notes directory"):
                     WorkingCopy(notebook).transfer("pull", all_files=True)

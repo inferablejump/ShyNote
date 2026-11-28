@@ -88,7 +88,7 @@ class NotionRateLimitTests(unittest.TestCase):
         def urlopen(request, timeout):
             nonlocal throttled
             route = request.full_url.split("/v1/", 1)[1]
-            if route.endswith("/markdown") and not throttled:
+            if "/markdown" in route and not throttled:
                 throttled = True
                 raise http_error()
             payload = json.loads(request.data) if request.data else None
@@ -113,13 +113,13 @@ class NotionRateLimitTests(unittest.TestCase):
         request = fake.request
 
         def fail_readback(method, route, payload=None):
-            if route.endswith("/markdown"):
+            if "/markdown" in route:
                 raise ProviderError("Notion request failed (HTTP 429). Automatic retry limit reached.")
             return request(method, route, payload)
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "note.md").write_text("body")
+            (root / "note.md").write_text("body\n")
             copy = WorkingCopy(Notebook(replace(notebook.config, root=root, notes_dir="."), notebook.store))
             with patch.object(fake, "request", side_effect=fail_readback):
                 result = copy.transfer("push", "note.md")["results"][0]

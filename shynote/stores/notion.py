@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 from uuid import UUID
 
 from . import notion_metadata
+from .notion_markdown import from_notion, to_notion
 
 from ..config import NotebookConfig, NotionConfig
 from ..model import (Capabilities, Conflict, CreatedNoteError, Note, NoteSummary, NotFound,
@@ -85,6 +86,9 @@ class NotionTransport:
 
 class NotionStore:
     capabilities = Capabilities(conditional_writes=False, title_search=True)
+    # Bodies are read as Notion-flavored Markdown (v2) and normalized locally.
+    # Tracking recorded before this format used raw v1 bodies; see legacy_body().
+    body_format = "notion-v2"
 
     def __init__(self, config: NotebookConfig, *, transport=None):
         assert isinstance(config.storage, NotionConfig)
@@ -176,7 +180,7 @@ class NotionStore:
         if any(metadata["kind"] == "directory" and metadata["path"] == path
                for _, _, metadata in self._entries(parent, posixpath.dirname(path), discovery=True)):
             raise ProviderError(f"Cannot create note {path!r}: its remote path is occupied by a directory.")
-        page = self._create_page(parent, title, notion_metadata.encode(body, path))
+        page = self._create_page(parent, title, notion_metadata.encode(to_notion(body), path))
         try:
             note = self.read(page["id"])
         except (ShyNoteError, OSError, UnicodeError) as exc:
@@ -190,7 +194,7 @@ class NotionStore:
             "parent": {"type": "page_id", "page_id": parent},
             "properties": {"title": {"type": "title", "title": [
                 {"type": "text", "text": {"content": title}}]}},
-            "markdown": markdown,
+            "markdown": markdown, "markdown_version": "v2",
         })
 
     def _ensure_directories(self, directories):
@@ -232,7 +236,7 @@ class NotionStore:
         for _ in range(3):
             before = self._page(note_id)
             self._parent_path(before)
-            content = self.transport.request("GET", f"pages/{note_id}/markdown")
+            content = self.transport.request("GET", f"pages/{note_id}/markdown?markdown_version=v2")
             after = self._page(note_id)
             if (before["last_edited_time"] != after["last_edited_time"]
                     or before["parent"] != after["parent"]):
@@ -245,7 +249,7 @@ class NotionStore:
                 raise ProviderError(f"Notion page {note_id}: {exc}") from exc
             self._check_location(note_id, self._title(after), {"kind": "note", "path": path},
                                  self._parent_path(after))
-            return Note(note_id, self._title(after), body, after["last_edited_time"], path, self._archived(after))
+            return Note(note_id, self._title(after), from_notion(body), after["last_edited_time"], path, self._archived(after))
         raise Conflict("The note kept changing while it was being read.")
 
     def _metadata(self, note_id):
@@ -362,7 +366,8 @@ class NotionStore:
         if note.archived:
             raise ShyNoteError("The note is archived.")
         result = self.transport.request("PATCH", f"pages/{note_id}/markdown", {
-            "type": "replace_content", "replace_content": {"new_str": notion_metadata.encode(body, note.path)},
+            "type": "replace_content", "markdown_version": "v2",
+            "replace_content": {"new_str": notion_metadata.encode(to_notion(body), note.path)},
         })
         if (result.get("truncated") or result.get("unknown_block_ids")
                 or not isinstance(result.get("markdown"), str)):
@@ -370,7 +375,14 @@ class NotionStore:
         acknowledged, path = notion_metadata.decode(result["markdown"])
         if path != note.path:
             raise Conflict("Notion did not preserve the note path; inspect the remote note before retrying.")
-        return acknowledged
+        return from_notion(acknowledged)
+
+    def legacy_body(self, note_id: str) -> str:
+        """Return the body as tracking recorded it before the v2 format: raw v1 Markdown."""
+        content = self.transport.request("GET", f"pages/{self._id(note_id)}/markdown?markdown_version=v1")
+        if content.get("truncated") or content.get("unknown_block_ids"):
+            raise ProviderError("Notion returned incomplete Markdown; refusing a partial note.")
+        return notion_metadata.decode(content["markdown"])[0]
 
     def archive(self, note_id, *, revision=None, unconditional=False):
         raise UnsupportedCapability("Archive is not supported by the notion backend.")

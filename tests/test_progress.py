@@ -92,7 +92,7 @@ class ProgressTests(unittest.TestCase):
         for mirror in (False, True):
             with self.subTest(mirror=mirror), self.notebook("notion") as (root, notebook):
                 notebook.config = replace(notebook.config, notes_dir="notes")
-                note = notebook.store.create("Note", "remote", path="folder/note.md")
+                note = notebook.store.create("Note", "remote\n", path="folder/note.md")
                 err = Terminal()
                 original = notebook.store.read
                 def read(note_id):
@@ -102,7 +102,7 @@ class ProgressTests(unittest.TestCase):
                 with patch.object(notebook.store, "read", side_effect=read):
                     result, output = self.run_cli(["pull", *selection], err)
                 self.assertIn(("Fetching" if mirror else "Pulling") + " 1/1", output)
-                self.assertEqual((root / "notes/folder/note.md").read_text(), "remote")
+                self.assertEqual((root / "notes/folder/note.md").read_text(), "remote\n")
 
     def test_interrupt_closes_bar_and_restores_stderr(self):
         with self.notebook() as (root, notebook):
